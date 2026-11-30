@@ -88,7 +88,10 @@ const launcher = join(dir, "run.mjs");
 writeFileSync(launcher, `globalThis.__RP_CHECK = ${JSON.stringify({ input, output })};\nawait import(${JSON.stringify(pathToFileURL(join(APP, "scripts/daily-check-round.mjs")).href)});\n`, "utf8");
 try {
   // ego-browser 는 .cmd 라 셸로 실행한다. 경로는 URL 인코딩되어 공백·따옴표가 없다
-  const out = execSync(`ego-browser nodejs -e "await import('${pathToFileURL(launcher).href}')"`, { encoding: "utf8", timeout: 50 * 60_000, maxBuffer: 16 * 1024 * 1024 });
+  // PC를 켠 직후 예약 실행은 PATH 에 ego-browser 가 아직 없을 수 있다 → 설치 경로가 있으면 그 경로로
+  const egoExe = join(process.env.USERPROFILE ?? "", ".local", "share", "ego", "active_version_dir", "ego-browser.exe");
+  const ego = existsSync(egoExe) ? `"${egoExe}"` : "ego-browser";
+  const out = execSync(`${ego} nodejs -e "await import('${pathToFileURL(launcher).href}')"`, { encoding: "utf8", timeout: 50 * 60_000, maxBuffer: 16 * 1024 * 1024 });
   log(out.trim().split(/\r?\n/).filter((l) => l.trim()).slice(-1)[0] ?? "");
 } catch (e) {
   log(`브라우저 점검 중단: ${String(e.message ?? e).slice(0, 300)}`);
