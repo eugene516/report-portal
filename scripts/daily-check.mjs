@@ -57,7 +57,7 @@ const blogExtra = sql(`select k.client_id as client, k.keyword, s.url as src fro
 //   함께 확인하고, 저장 단계에서 순위가 높은 것(EXTRA_MAX_RANK위 안)으로 추가 키워드를 바꾼다
 //   - 이번 달 원고 주제(발행된 원고 + 파일 검수의 이번 달 '주제 · 키워드' 엑셀)와 겹치는 검색어는 쓰지 않는다
 //   - 순위 안에 드는 것이 모자라면 개수를 억지로 채우지 않는다 (순위 밖 · 낮은 순위 키워드는 빼기)
-const EXTRA_MAX_CAND = 30, EXTRA_MAX_RANK = 30;
+const EXTRA_MAX_CAND = 50, EXTRA_MAX_RANK = 30, EXTRA_COUNT = 15;   // 추가 키워드는 15개 정도로 맞춘다
 const pickExtra = process.argv.includes("--pick-extra") || kst().getUTCDay() === 1 || day.endsWith("-01");
 const extraCand = [];
 const extraBlocked = new Map();   // 광고주 → 이번 달 원고 주제 단어 (공백 없이)
@@ -179,8 +179,8 @@ if (candRes.length) {
   for (const client of new Set(candRes.map((b) => b.client))) {
     const cur = blogExtra.filter((k) => k.client === client).map((k) => k.keyword);
     const all = [...extraRes.filter((b) => b.client === client)].sort((a, b) => score(a) - score(b) || (cur.includes(b.keyword) ? 1 : 0) - (cur.includes(a.keyword) ? 1 : 0));
-    // EXTRA_MAX_RANK위 안 · 이번 달 원고 주제와 안 겹치는 것만, 지금 개수(최소 9)까지. 모자라도 낮은 순위로 채우지 않는다
-    const chosen = all.filter((b) => score(b) <= EXTRA_MAX_RANK && !blockedBy(client, b.keyword)).slice(0, Math.max(9, cur.length)).map((b) => b.keyword);
+    // EXTRA_MAX_RANK위 안 · 이번 달 원고 주제와 안 겹치는 것만, EXTRA_COUNT개까지. 모자라도 낮은 순위로 채우지 않는다
+    const chosen = all.filter((b) => score(b) <= EXTRA_MAX_RANK && !blockedBy(client, b.keyword)).slice(0, EXTRA_COUNT).map((b) => b.keyword);
     if (!chosen.length) { log(`블로그 추가 키워드: ${EXTRA_MAX_RANK}위 안에 드는 후보가 없어 그대로 둡니다`); continue; }
     const out = cur.filter((k) => !chosen.includes(k)), inn = chosen.filter((k) => !cur.includes(k));
     if (!out.length && !inn.length) { log(`블로그 추가 키워드: 후보 ${candRes.filter((b) => b.client === client).length}개 확인 · 바꿀 키워드 없음`); continue; }
