@@ -53,24 +53,56 @@ const blogExtra = sql(`select k.client_id as client, k.keyword, s.url as src fro
   .map((k) => { const m = k.src.match(/blog\.naver\.com\/([^/?#]+)/); return m ? { client: k.client, keyword: k.keyword, url: null, account: m[1], post: "0" } : null; })
   .filter(Boolean);
 // 블로그 추가 키워드 교체 후보 (매주 월요일 · 매월 1일, 또는 --pick-extra):
-//   이번 달 블로그 원고 키워드의 주제("청량리안과의원 비문증" → "비문증")에 광고주 지역(원고 지역 + 광고주 지역)을 붙인 검색어를
-//   함께 확인하고, 저장 단계에서 순위가 높은 것으로 추가 키워드를 바꾼다 (개수는 그대로, 순위가 없으면 기존 키워드 유지)
-const EXTRA_MAX_CAND = 30;
+//   지난 두 달 블로그 원고 키워드의 주제("청량리안과의원 비문증" → "비문증")에 광고주 지역(원고 지역 + 광고주 지역)을 붙인 검색어를
+//   함께 확인하고, 저장 단계에서 순위가 높은 것(EXTRA_MAX_RANK위 안)으로 추가 키워드를 바꾼다
+//   - 이번 달 원고 주제(발행된 원고 + 파일 검수의 이번 달 '주제 · 키워드' 엑셀)와 겹치는 검색어는 쓰지 않는다
+//   - 순위 안에 드는 것이 모자라면 개수를 억지로 채우지 않는다 (순위 밖 · 낮은 순위 키워드는 빼기)
+const EXTRA_MAX_CAND = 30, EXTRA_MAX_RANK = 30;
 const pickExtra = process.argv.includes("--pick-extra") || kst().getUTCDay() === 1 || day.endsWith("-01");
 const extraCand = [];
+const extraBlocked = new Map();   // 광고주 → 이번 달 원고 주제 단어 (공백 없이)
+const HOSP = /^(.+?)(안과의원|안과|의원|병원|클리닉|한의원|치과)$/;
+const topicOf = (kw) => String(kw ?? "").trim().split(/\s+/).slice(1).join(" ");   // 첫 단어(지역+병원) 뒤가 주제
+const blockedBy = (client, q) => { const s = q.replace(/\s+/g, ""); return [...(extraBlocked.get(client) ?? [])].find((t) => s.includes(t)) ?? null; };
+async function plannedKeywords(client) {
+  // 파일 검수 '주제 · 키워드' 이번 달 엑셀(지금 버전)의 '키워드' 열
+  const [f] = sql(`select f.storage_path from public.review_items i join public.review_files f on f.item_id = i.id and f.version = i.version
+                    where i.client_id = '${client}' and i.kind = 'keyword' and i.period = '${period}' and f.file_name ~* '[.]xlsx$' order by f.created_at desc limit 1`);
+  if (!f) return [];
+  const local = join(dir, "keyword-plan.xlsx");
+  try {
+    execFileSync(process.execPath, [join(APP, "node_modules/supabase/dist/supabase.js"), "storage", "cp", "--linked", "--experimental", "--workdir", APP, `ss:///reviews/${f.storage_path}`, "./keyword-plan.xlsx"], { cwd: dir, stdio: "ignore" });
+    const ExcelJS = (await import("exceljs")).default;
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.readFile(local);
+    const out = [];
+    for (const ws of wb.worksheets) {
+      let col = 0;
+      ws.eachRow((row) => {
+        if (!col) { row.eachCell((c, i) => { if (String(c.text).trim() === "키워드") col = i; }); return; }
+        const v = String(row.getCell(col).text ?? "").trim();
+        if (v) out.push(v);
+      });
+    }
+    return out;
+  } catch (e) { log(`이번 달 키워드 엑셀을 읽지 못했습니다: ${String(e.message ?? e).slice(0, 120)}`); return []; }
+  finally { rmSync(local, { force: true }); }
+}
 if (pickExtra) {
   const owners = [...new Map(blogExtra.map((k) => [k.client, k])).values()];
   for (const o of owners) {
     const [cl] = sql(`select area from public.clients where id = '${o.client}'`);
     const areas = String(cl?.area ?? "").split(/[·,/]|\s{2,}/).map((x) => x.trim().split(/\s+/).pop()).filter((x) => x && x.length >= 2);
-    // 이번 달 원고가 적으면(월초) 지난달 원고 주제도 쓴다
-    let kws = sql(`select keyword from public.blog_posts where client_id = '${o.client}' and period = '${period}' order by sort`).map((x) => x.keyword);
-    if (kws.length < 3) kws = [...kws, ...sql(`select keyword from public.blog_posts where client_id = '${o.client}' and period = '${prevPeriod}' order by sort`).map((x) => x.keyword)];
+    // 이번 달 원고 주제 → 겹치는 검색어 제외 (주제의 첫 단어 기준: "백내장 수술 후 관리" → 백내장)
+    const thisMonth = [...sql(`select keyword from public.blog_posts where client_id = '${o.client}' and period = '${period}'`).map((x) => x.keyword), ...(await plannedKeywords(o.client))];
+    extraBlocked.set(o.client, new Set(thisMonth.map((k) => topicOf(k).split(/\s+/)[0]).filter((t) => t && t.length >= 2)));
+    // 후보 주제: 지난 두 달 원고
+    const kws = sql(`select keyword from public.blog_posts where client_id = '${o.client}' and period in ('${prevPeriod}', to_char(to_date('${prevPeriod}-01', 'YYYY-MM-DD') - interval '1 month', 'YYYY-MM')) order by period desc, sort`).map((x) => x.keyword);
     const have = new Set(blogExtra.filter((k) => k.client === o.client).map((k) => k.keyword));
     // 주제마다 지역을 붙인 검색어 목록 → 주제를 돌아가며 하나씩 뽑아 모든 주제가 고르게 들어가게
     const lists = kws.map((kw) => {
       const w = kw.trim().split(/\s+/);
-      const m = w[0]?.match(/^(.+?)(안과의원|안과|의원|병원|클리닉|한의원|치과)$/);
+      const m = w[0]?.match(HOSP);
       const topic = w.slice(1).join(" ");
       return topic ? [m?.[1], ...areas].filter(Boolean).map((region) => `${region} ${topic}`) : [];
     });
@@ -78,11 +110,12 @@ if (pickExtra) {
     for (let i = 0; seen.size < EXTRA_MAX_CAND && lists.some((l) => l[i]); i++) {
       for (const l of lists) {
         const q = l[i];
-        if (!q || have.has(q) || seen.has(q) || seen.size >= EXTRA_MAX_CAND) continue;
+        if (!q || have.has(q) || seen.has(q) || seen.size >= EXTRA_MAX_CAND || blockedBy(o.client, q)) continue;
         seen.add(q);
         extraCand.push({ client: o.client, keyword: q, url: null, account: o.account, post: "0", candidate: true });
       }
     }
+    if (extraBlocked.get(o.client).size) log(`블로그 추가 키워드: 이번 달 원고 주제 제외 (${[...extraBlocked.get(o.client)].join(", ")})`);
   }
 }
 // 기타 노출: 기타 · AEO 키워드를 합쳐 한 번씩 (홈페이지 주소는 '홈페이지 칼럼' 수집 채널의 도메인)
@@ -146,8 +179,9 @@ if (candRes.length) {
   for (const client of new Set(candRes.map((b) => b.client))) {
     const cur = blogExtra.filter((k) => k.client === client).map((k) => k.keyword);
     const all = [...extraRes.filter((b) => b.client === client)].sort((a, b) => score(a) - score(b) || (cur.includes(b.keyword) ? 1 : 0) - (cur.includes(a.keyword) ? 1 : 0));
-    const chosen = all.filter((b) => score(b) < Infinity).slice(0, cur.length).map((b) => b.keyword);
-    for (const k of cur) if (chosen.length < cur.length && !chosen.includes(k)) chosen.push(k);   // 순위가 모자라면 기존 키워드로 채운다
+    // EXTRA_MAX_RANK위 안 · 이번 달 원고 주제와 안 겹치는 것만, 지금 개수(최소 9)까지. 모자라도 낮은 순위로 채우지 않는다
+    const chosen = all.filter((b) => score(b) <= EXTRA_MAX_RANK && !blockedBy(client, b.keyword)).slice(0, Math.max(9, cur.length)).map((b) => b.keyword);
+    if (!chosen.length) { log(`블로그 추가 키워드: ${EXTRA_MAX_RANK}위 안에 드는 후보가 없어 그대로 둡니다`); continue; }
     const out = cur.filter((k) => !chosen.includes(k)), inn = chosen.filter((k) => !cur.includes(k));
     if (!out.length && !inn.length) { log(`블로그 추가 키워드: 후보 ${candRes.filter((b) => b.client === client).length}개 확인 · 바꿀 키워드 없음`); continue; }
     // 뺀 키워드는 지우지 않고 끈다 (지난 달 리포트 · 순위 기록은 그대로)
