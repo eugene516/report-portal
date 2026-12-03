@@ -52,6 +52,39 @@ const blogExtra = sql(`select k.client_id as client, k.keyword, s.url as src fro
                         where k.kind = 'blog_extra' and k.active order by k.client_id, k.sort`)
   .map((k) => { const m = k.src.match(/blog\.naver\.com\/([^/?#]+)/); return m ? { client: k.client, keyword: k.keyword, url: null, account: m[1], post: "0" } : null; })
   .filter(Boolean);
+// 블로그 추가 키워드 교체 후보 (매주 월요일 · 매월 1일, 또는 --pick-extra):
+//   이번 달 블로그 원고 키워드의 주제("청량리안과의원 비문증" → "비문증")에 광고주 지역(원고 지역 + 광고주 지역)을 붙인 검색어를
+//   함께 확인하고, 저장 단계에서 순위가 높은 것으로 추가 키워드를 바꾼다 (개수는 그대로, 순위가 없으면 기존 키워드 유지)
+const EXTRA_MAX_CAND = 30;
+const pickExtra = process.argv.includes("--pick-extra") || kst().getUTCDay() === 1 || day.endsWith("-01");
+const extraCand = [];
+if (pickExtra) {
+  const owners = [...new Map(blogExtra.map((k) => [k.client, k])).values()];
+  for (const o of owners) {
+    const [cl] = sql(`select area from public.clients where id = '${o.client}'`);
+    const areas = String(cl?.area ?? "").split(/[·,/]|\s{2,}/).map((x) => x.trim().split(/\s+/).pop()).filter((x) => x && x.length >= 2);
+    // 이번 달 원고가 적으면(월초) 지난달 원고 주제도 쓴다
+    let kws = sql(`select keyword from public.blog_posts where client_id = '${o.client}' and period = '${period}' order by sort`).map((x) => x.keyword);
+    if (kws.length < 3) kws = [...kws, ...sql(`select keyword from public.blog_posts where client_id = '${o.client}' and period = '${prevPeriod}' order by sort`).map((x) => x.keyword)];
+    const have = new Set(blogExtra.filter((k) => k.client === o.client).map((k) => k.keyword));
+    // 주제마다 지역을 붙인 검색어 목록 → 주제를 돌아가며 하나씩 뽑아 모든 주제가 고르게 들어가게
+    const lists = kws.map((kw) => {
+      const w = kw.trim().split(/\s+/);
+      const m = w[0]?.match(/^(.+?)(안과의원|안과|의원|병원|클리닉|한의원|치과)$/);
+      const topic = w.slice(1).join(" ");
+      return topic ? [m?.[1], ...areas].filter(Boolean).map((region) => `${region} ${topic}`) : [];
+    });
+    const seen = new Set();
+    for (let i = 0; seen.size < EXTRA_MAX_CAND && lists.some((l) => l[i]); i++) {
+      for (const l of lists) {
+        const q = l[i];
+        if (!q || have.has(q) || seen.has(q) || seen.size >= EXTRA_MAX_CAND) continue;
+        seen.add(q);
+        extraCand.push({ client: o.client, keyword: q, url: null, account: o.account, post: "0", candidate: true });
+      }
+    }
+  }
+}
 // 기타 노출: 기타 · AEO 키워드를 합쳐 한 번씩 (홈페이지 주소는 '홈페이지 칼럼' 수집 채널의 도메인)
 // 저장 테이블(exposure_results)이 아직 DB에 없으면 건너뛴다
 const hasExposure = sql(`select to_regclass('public.exposure_results') is not null as ok`)[0]?.ok === true;
@@ -77,10 +110,10 @@ mkdirSync(captureDir, { recursive: true });
 // --only=place 처럼 일부만 다시 확인할 수 있다 (blog · place · exposure · cafe · channels · portal)
 const only = process.argv.find((x) => x.startsWith("--only="))?.slice(7).split(",");
 const pick = (k, v) => (!only || only.includes(k) ? v : []);
-const job = { site: SITE, period, blog: pick("blog", [...blog, ...blogExtra]), place: pick("place", place), exposure: pick("exposure", exposure), cafe: pick("cafe", cafe), portal: pick("portal", portal), captureDir, sources: pick("channels", sources.filter((x) => x.kind !== "blog")) };
+const job = { site: SITE, period, blog: pick("blog", [...blog, ...blogExtra, ...extraCand]), place: pick("place", place), exposure: pick("exposure", exposure), cafe: pick("cafe", cafe), portal: pick("portal", portal), captureDir, sources: pick("channels", sources.filter((x) => x.kind !== "blog")) };
 const input = join(dir, "input.json"), output = join(dir, "result.json");
 writeFileSync(input, JSON.stringify(job, null, 1), "utf8");
-log(`대상: 블로그 ${blog.length} · 추가 키워드 ${blogExtra.length} · 기타 노출 ${exposure.length} · 플레이스 ${place.length} · 게시글 ${cafe.length} · 화면 ${portal.length}`);
+log(`대상: 블로그 ${blog.length} · 추가 키워드 ${blogExtra.length}${extraCand.length ? ` (교체 후보 ${extraCand.length})` : ""} · 기타 노출 ${exposure.length} · 플레이스 ${place.length} · 게시글 ${cafe.length} · 화면 ${portal.length}`);
 if (process.argv.includes("--dry")) process.exit(0);
 
 // 2) ego-browser 실행 ----------------------------------------------------------------------
@@ -100,7 +133,33 @@ if (!existsSync(output)) { log("결과 파일이 없어 저장을 건너뜁니�
 const r = JSON.parse(readFileSync(output, "utf8"));
 // 추가 노출 키워드(url 없음): 같은 블로그 글 중 최고 순위를 순위 · 링크로 옮긴다
 const extraRes = (r.blog ?? []).filter((b) => !b.url).map((b) => ({ ...b, url: b.mainOther?.url ?? b.tabOther?.url ?? null, main: b.mainOther?.rank ?? null, blogTab: b.tabOther?.rank ?? null, mainOther: null, tabOther: null }));
-r.blog = [...(r.blog ?? []).filter((b) => b.url), ...extraRes];
+const candKeys = new Set(extraCand.map((c) => `${c.client}|${c.keyword}`));
+const candRes = extraRes.filter((b) => candKeys.has(`${b.client}|${b.keyword}`));
+r.blog = [...(r.blog ?? []).filter((b) => b.url), ...extraRes.filter((b) => !candKeys.has(`${b.client}|${b.keyword}`))];
+if (candRes.length) sql(`
+  insert into public.blog_rank_results (client_id, keyword, post_url, main_rank, blog_tab_rank, main_other, tab_other, collected_at, method)
+  select (x->>'client')::uuid, x->>'keyword', x->>'url', (x->>'main')::int, (x->>'blogTab')::int, null, null, (x->>'at')::timestamptz, 'ego-browser 추가 키워드 후보'
+    from jsonb_array_elements(${json(candRes)}) x`);
+// 추가 키워드 교체: 지금 키워드 + 후보 중 순위(네이버 메인 · 블로그 탭 중 높은 쪽)가 높은 순으로 같은 개수만큼
+if (candRes.length) {
+  const score = (b) => Math.min(b.main ?? Infinity, b.blogTab ?? Infinity);
+  for (const client of new Set(candRes.map((b) => b.client))) {
+    const cur = blogExtra.filter((k) => k.client === client).map((k) => k.keyword);
+    const all = [...extraRes.filter((b) => b.client === client)].sort((a, b) => score(a) - score(b) || (cur.includes(b.keyword) ? 1 : 0) - (cur.includes(a.keyword) ? 1 : 0));
+    const chosen = all.filter((b) => score(b) < Infinity).slice(0, cur.length).map((b) => b.keyword);
+    for (const k of cur) if (chosen.length < cur.length && !chosen.includes(k)) chosen.push(k);   // 순위가 모자라면 기존 키워드로 채운다
+    const out = cur.filter((k) => !chosen.includes(k)), inn = chosen.filter((k) => !cur.includes(k));
+    if (!out.length && !inn.length) { log(`블로그 추가 키워드: 후보 ${candRes.filter((b) => b.client === client).length}개 확인 · 바꿀 키워드 없음`); continue; }
+    // 뺀 키워드는 지우지 않고 끈다 (지난 달 리포트 · 순위 기록은 그대로)
+    sql(`update public.tracked_keywords set active = false where client_id = '${client}' and kind = 'blog_extra' and active
+           and not (keyword = any(array(select jsonb_array_elements_text(${json(chosen)}))))`);
+    sql(`
+      insert into public.tracked_keywords (client_id, kind, keyword, sort, active)
+      select '${client}', 'blog_extra', x.k, x.i::int - 1, true from jsonb_array_elements_text(${json(chosen)}) with ordinality x(k, i)
+      on conflict (client_id, kind, keyword) do update set active = true, sort = excluded.sort`);
+    log(`블로그 추가 키워드 교체: 뺌 ${out.join(", ")} → 추가 ${inn.map((k) => `${k}(${score(all.find((b) => b.keyword === k))}위)`).join(", ")}`);
+  }
+}
 
 // 3) 저장 ----------------------------------------------------------------------------------
 if (r.blog?.length) sql(`
