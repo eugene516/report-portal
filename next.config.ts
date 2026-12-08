@@ -4,6 +4,11 @@ import type { NextConfig } from "next";
 // 각 페이지에서 dynamic = "force-dynamic" 으로 고정한다.
 const nextConfig: NextConfig = {
   poweredByHeader: false,
+  experimental: {
+    // 마우스를 올리거나 터치할 때 미리 받은 화면(IntentPrefetch)은 30초까지만 쓴다 (기본 5분 → 오래된 숫자가 보이지 않게).
+    // dynamic 은 기본값 0 그대로: 평소 화면 이동은 매번 새로 불러온다.
+    staleTimes: { static: 30 },
+  },
   async headers() {
     return [
       {

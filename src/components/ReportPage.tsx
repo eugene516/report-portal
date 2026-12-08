@@ -59,20 +59,26 @@ export default async function ReportPage({
   const preview = ctx.mode === "staff" && rawSection[0] === "preview";
   const section = preview ? rawSection.slice(1) : rawSection;
   const staffView = ctx.mode === "staff" && staffTools && !preview;   // 직원용 도구를 그릴지
-  // 광고주 정보와 리포트 내용은 서로 기다릴 필요가 없어 동시에 불러온다
-  const [client, content] = await Promise.all([getClientSummary(ctx), getContentForRequest(ctx, searchParams.period)]);
+  // 서로 기다릴 필요가 없는 조회는 한 번에 동시에 보낸다 (차례로 기다리면 화면 이동마다 왕복 시간이 쌓인다)
+  // - 광고주 정보 · 리포트 내용
+  // - 직원 경로: 광고주 링크 발급 현황(화면 위쪽), 자사 마케팅 여부(계약 표현 없이 업무 항목)
+  // - 파일 검수: 대기 건수(사이드바) · 유형별 검수 현황(대시보드) — 개수만, 리포트 내용과 섞지 않는다
+  const [client, content, linkMap, review, inHouseIds] = await Promise.all([
+    getClientSummary(ctx),
+    getContentForRequest(ctx, searchParams.period),
+    ctx.mode === "staff" ? getLinkStatus([ctx.clientId]) : null,
+    getReviewSummary(ctx, currentPeriod()),
+    ctx.mode === "staff" ? getInHouseIds() : null,
+  ]);
   if (!client || !content) notFound();   // 틀린 링크·권한 없음: 존재 여부를 구분하지 않는다
   const base = basePath(ctx) + (preview ? "/preview" : "");
-  // 직원 경로: 광고주 링크 발급 현황 (화면 위쪽 표시)
-  const link = ctx.mode === "staff" ? ((await getLinkStatus([ctx.clientId])).get(ctx.clientId) ?? { active: 0, issuedAt: null, lastUsedAt: null }) : null;
+  const link = ctx.mode === "staff" ? (linkMap?.get(ctx.clientId) ?? { active: 0, issuedAt: null, lastUsedAt: null }) : null;
   const key = section.join("/");
   const services = Object.keys(content.services);
-  // 파일 검수: 대기 건수(사이드바) · 유형별 검수 현황(대시보드) — 개수만, 리포트 내용과 섞지 않는다
-  const review = await getReviewSummary(ctx, currentPeriod());
   const monthLabel = `${content.period.replace("-", "년 ")}월`;
 
   let title: string;
-  const inHouse = ctx.mode === "staff" ? (await getInHouseIds()).has(ctx.clientId) : false;   // 자사 마케팅: 계약 표현 없이 업무 항목
+  const inHouse = ctx.mode === "staff" ? !!inHouseIds?.has(ctx.clientId) : false;
   let body: React.ReactNode;
   if (section[0] === "ads") {
     const ch = AD_CHANNELS.find((c) => c.id === section[1]);

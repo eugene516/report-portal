@@ -52,7 +52,11 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
   const sp = await searchParams;
   const period = sp.period && /^\d{4}-(0[1-9]|1[0-2])$/.test(sp.period) ? sp.period : currentPeriod();
   const isAdmin = isAdminRole(me.role);
-  const [all, staffList, inHouse] = await Promise.all([getMonthOverview(period), isAdmin ? getStaffOverview() : Promise.resolve([]), getInHouseIds()]);
+  // 파일 검수 수정 요청(담당 광고주만 — RLS)까지 한 번에 동시에 불러온다
+  const [all, staffList, inHouse, { data: changes }] = await Promise.all([
+    getMonthOverview(period), isAdmin ? getStaffOverview() : Promise.resolve([]), getInHouseIds(),
+    supabaseForStaff().then((db) => db.from("review_items").select("id, client_id, title").eq("status", "changes")),
+  ]);
   const mi = monthInfo(period);
   // 지난 달은 말일 기준, 다가오는 달은 1일 기준으로 마감 상태를 판단한다
   const today = mi.isCurrent ? mi.today : period < mi.today.slice(0, 7) ? mi.last : `${period}-01`;
@@ -66,8 +70,7 @@ export default async function AdminHome({ searchParams }: { searchParams: Promis
   const late = open.filter((i) => i.st === "late");
   const noContract = rows.filter((c) => !c.contract && !inHouse.has(c.id));   // 자사 마케팅은 계약 대상이 아님
   const alerts = alertsOf(rows, period, today, inHouse);
-  // 파일 검수: 광고주 수정 요청 (담당 광고주만 — RLS)
-  const { data: changes } = await (await supabaseForStaff()).from("review_items").select("id, client_id, title").eq("status", "changes");
+  // 파일 검수: 광고주 수정 요청
   for (const r of changes ?? []) {
     const c = rows.find((x) => x.id === r.client_id);
     if (c) alerts.unshift({ level: "high", client: c, text: `파일 검수 수정 요청: ${r.title}`, href: `/admin/clients/${c.id}/review/${r.id}` });
