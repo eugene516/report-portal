@@ -12,7 +12,7 @@ import type { PrefetchKind } from "next/dist/client/components/router-reducer/ro
 
 const FULL = "full" as PrefetchKind;   // 데이터까지 미리 받기 (PrefetchKind.FULL)
 
-const SKIP = /\/export(\/|$|\?)|\/auth\//;
+const SKIP = /\/export(\/|$|\?)|\/auth\/|^\/admin\/capture/;
 
 export default function IntentPrefetch() {
   const router = useRouter();

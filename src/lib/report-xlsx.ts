@@ -109,7 +109,7 @@ function imageSize(b: Buffer): { ext: "png" | "jpeg"; w: number; h: number } | n
 }
 
 async function loadImages(ctx: ReportCtx, paths: (string | null)[]): Promise<Map<string, Img>> {
-  const urls = await captureUrls(ctx, paths);
+  const urls = await captureUrls(ctx, paths, { signed: true });   // 서버에서 바로 내려받으므로 서명 주소
   const out = new Map<string, Img>();
   const list = [...urls.entries()];
   // 한꺼번에 너무 많이 받지 않도록 6개씩

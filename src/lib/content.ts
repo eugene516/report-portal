@@ -47,16 +47,21 @@ export async function getHistory(ctx: ReportCtx): Promise<HistoryMonth[]> {
   return (data as HistoryMonth[] | null) ?? [];
 }
 
-// 캡쳐 주소
-// - 직원: 로그인 세션으로 비공개 저장소의 2분짜리 서명 주소 생성 (저장소 정책이 담당 여부를 다시 확인)
+// 캡쳐 주소 (화면에 넣는 주소는 만료되지 않는다: 이미지를 불러오는 순간 서명 주소로 이동)
+// - 직원: /admin/capture (로그인 확인 후 세션으로 2분짜리 서명 주소, 저장소 정책이 담당 여부를 다시 확인)
 // - 광고주 링크: report-capture 함수 주소 (함수가 토큰과 광고주를 확인한 뒤 서명 주소로 이동)
-export async function captureUrls(ctx: ReportCtx, paths: (string | null)[]): Promise<Map<string, string>> {
+// - signed: 서버에서 바로 내려받을 때(엑셀 만들기) 쓰는 직원용 10분짜리 서명 주소
+export async function captureUrls(ctx: ReportCtx, paths: (string | null)[], opts: { signed?: boolean } = {}): Promise<Map<string, string>> {
   const list = [...new Set(paths.filter((p): p is string => !!p))];
   const out = new Map<string, string>();
   if (list.length === 0) return out;
   if (ctx.mode === "client") {
     const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/report-capture`;
     for (const p of list) out.set(p, `${base}?t=${encodeURIComponent(ctx.token)}&p=${encodeURIComponent(p)}`);
+    return out;
+  }
+  if (!opts.signed) {
+    for (const p of list) out.set(p, `/admin/capture?p=${encodeURIComponent(p)}`);
     return out;
   }
   const db = await supabaseForStaff();
