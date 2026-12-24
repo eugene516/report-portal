@@ -455,3 +455,7 @@ verify_jwt = true
 
 [functions.review-edit]
 verify_jwt = true
+
+# sample-data: 샘플 레포트(로그인 화면의 샘플 레포트 보기) 조회 · 캡쳐 · 원고. 샘플 토큰은 이 함수 비밀값에만 있고, 허용한 조회 함수만 부른다.
+[functions.sample-data]
+verify_jwt = false

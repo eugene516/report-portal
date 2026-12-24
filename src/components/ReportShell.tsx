@@ -45,7 +45,7 @@ export function visibleMenus(services: string[]) {
 export const isContracted = (services: string[], svc: string | null) => !svc || services.includes(svc);
 
 export default function ReportShell({
-  client, base, section, title, eyebrow, staffTools, preview = null, link = null, reviewPending = 0, inHouse = false, period, thisMonth, children,
+  client, base, section, title, eyebrow, staffTools, preview = null, link = null, reviewPending = 0, inHouse = false, sample = false, period, thisMonth, children,
 }: {
   client: ClientSummary; base: string; section: string[]; title: string; eyebrow: string;
   staffTools: boolean; services: string[]; period: string; thisMonth: string; children: React.ReactNode;
@@ -53,6 +53,7 @@ export default function ReportShell({
   link?: LinkStatus | null;  // 직원 화면 · 미리보기: 광고주 링크 발급 현황
   reviewPending?: number;    // 파일 검수 대기 건수 (0이면 배지 숨김)
   inHouse?: boolean;         // 자사 마케팅: '계약 · 견적 관리' 대신 '업무 항목 관리'
+  sample?: boolean;          // 샘플 사이트: 위쪽에 샘플 안내
 }) {
   const current = section.join("/");
   const inAds = section[0] === "ads";
@@ -96,6 +97,12 @@ export default function ReportShell({
       </aside>
       <main className="main">
         {staffTools && <ClientTabs clientId={client.id} current={current === "contracts" ? "contracts" : section[0] === "review" ? "review" : "report"} />}
+        {sample && (
+          <div className="sample-bar no-print">
+            <span><b>샘플 화면</b> · 믿는구석 마케팅 레포트 포털을 광고주가 보는 화면 그대로 보여 드립니다. 실제 운영 데이터이며 병원 이름은 가렸습니다.</span>
+            <a href="/login" className="btn sm">← 로그인 화면으로</a>
+          </div>
+        )}
         {preview && (
           <div className="preview-bar">
             <span><b>광고주 화면 미리보기</b> · 광고주가 링크로 보는 화면과 같습니다</span>

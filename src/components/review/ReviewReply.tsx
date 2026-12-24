@@ -2,12 +2,15 @@
 // 코멘트 아래 답글 대화 (담당 직원 ↔ 광고주)
 // 답글은 review_reply 함수로만 남는다 (담당 직원 · 관리자 · 그 병원 광고주 계정). 답글은 원래 코멘트 아래 한 줄기로 이어진다
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { createContext, useContext, useState } from "react";
 import { supabaseBrowser } from "@/lib/supabase/browser";
 import { toast, toastError } from "@/components/ui";
 import type { ReviewEvent } from "@/lib/review";
 
 const kst = (iso: string) => new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(5, 16).replace("T", " ").replace("-", "/");
+
+// 샘플 사이트: 답글 버튼을 그리지 않는다 (기록만 보여 준다)
+export const ReviewDemo = createContext(false);
 
 export default function ReviewReplies({ parent, events, staff }: { parent: ReviewEvent; events: ReviewEvent[]; staff: boolean }) {
   const router = useRouter();
@@ -16,7 +19,8 @@ export default function ReviewReplies({ parent, events, staff }: { parent: Revie
   const [busy, setBusy] = useState(false);
   const replies = events.filter((e) => e.reply_to === parent.id).sort((a, b) => a.created_at.localeCompare(b.created_at));
   // 이 화면은 직원 또는 로그인한 광고주 계정만 본다 → 코멘트가 있는 기록이면 누구나 답글 (원고 수정 기록 제외)
-  const can = !!parent.comment && parent.action !== "reply" && parent.action !== "edit";
+  const demo = useContext(ReviewDemo);
+  const can = !demo && !!parent.comment && parent.action !== "reply" && parent.action !== "edit";
   if (!replies.length && !can) return null;
 
   async function send() {

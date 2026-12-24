@@ -1,7 +1,8 @@
 // 리포트 내용(블로그·플레이스·카페·카드뉴스·칼럼·AEO) 조회와 캡쳐 주소 (서버 전용)
 import "server-only";
 import type { ReportCtx } from "./report";
-import { supabaseForClientLink, supabaseForStaff } from "./supabase/server";
+import { supabaseForStaff } from "./supabase/server";
+import { linkRpc, SAMPLE_FN } from "./linkRpc";
 
 export type RankOther = { rank: number; url: string } | null;
 export type ReportContent = {
@@ -29,7 +30,7 @@ export const currentPeriod = () => new Date(Date.now() + 9 * 3600_000).toISOStri
 export async function getContent(ctx: ReportCtx, period: string): Promise<ReportContent | null> {
   const { data, error } = ctx.mode === "staff"
     ? await (await supabaseForStaff()).rpc("staff_report_content", { p_client: ctx.clientId, p_period: period })
-    : await supabaseForClientLink().rpc("report_content", { p_token: ctx.token, p_period: period });
+    : await linkRpc(ctx, "report_content", { p_period: period });
   return error ? null : (data as ReportContent | null);
 }
 
@@ -43,7 +44,7 @@ export type HistoryMonth = { period: string; blog: number; cafe: number; daangn:
 export async function getHistory(ctx: ReportCtx): Promise<HistoryMonth[]> {
   const { data } = ctx.mode === "staff"
     ? await (await supabaseForStaff()).rpc("staff_report_history", { p_client: ctx.clientId })
-    : await supabaseForClientLink().rpc("report_history", { p_token: ctx.token });
+    : await linkRpc(ctx, "report_history");
   return (data as HistoryMonth[] | null) ?? [];
 }
 
@@ -55,6 +56,15 @@ export async function captureUrls(ctx: ReportCtx, paths: (string | null)[], opts
   const list = [...new Set(paths.filter((p): p is string => !!p))];
   const out = new Map<string, string>();
   if (list.length === 0) return out;
+  // 샘플 사이트 화면: 이 사이트의 /sample/capture 를 거친다 (토큰이 붙은 함수 주소를 브라우저에 보내지 않는다)
+  if (ctx.mode === "client" && ctx.sample && !opts.signed) {
+    for (const p of list) out.set(p, `/sample/capture?p=${encodeURIComponent(p)}`);
+    return out;
+  }
+  if (ctx.mode === "client" && ctx.sample) {   // 엑셀 만들기(서버가 바로 받음): 함수 주소
+    for (const p of list) out.set(p, `${SAMPLE_FN()}?capture=${encodeURIComponent(p)}`);
+    return out;
+  }
   if (ctx.mode === "client") {
     const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/report-capture`;
     for (const p of list) out.set(p, `${base}?t=${encodeURIComponent(ctx.token)}&p=${encodeURIComponent(p)}`);

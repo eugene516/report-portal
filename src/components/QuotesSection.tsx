@@ -10,7 +10,18 @@ const KIND: Record<string, string> = { quote: "견적서", contract: "계약서"
 const size = (n: number | null) => (n == null ? "" : n > 1048576 ? `${(n / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(n / 1024))}KB`);
 const day = (iso: string) => new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(0, 10);
 
-async function getQuotes(ctx: ReportCtx): Promise<Quote[]> {
+// 샘플 사이트: 실제 견적서 대신 예시 금액으로 만든 샘플 견적서 (이번 달 · 지난 두 달)
+function sampleQuotes(thisMonth: string): Quote[] {
+  const [y, m] = thisMonth.split("-").map(Number);
+  return [0, 1, 2].map((i) => {
+    const p = new Date(Date.UTC(y, m - 1 - i, 1)).toISOString().slice(0, 7);
+    const u = `/sample/quote-doc?m=${p}`;
+    return { id: `sample-${p}`, period: p, kind: "quote", fileName: `OO안과_${Number(p.slice(5))}월_마케팅_견적서(샘플)`, size: null, createdAt: `${p}-01T00:00:00Z`, url: u, dl: `${u}&print=1` };
+  });
+}
+
+async function getQuotes(ctx: ReportCtx, thisMonth: string): Promise<Quote[]> {
+  if (ctx.mode === "client" && ctx.sample) return sampleQuotes(thisMonth);
   if (ctx.mode === "client") {
     const { data } = await supabaseForClientLink().rpc("report_quotes", { p_token: ctx.token });
     const base = `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/report-quote`;
@@ -38,7 +49,7 @@ const monthOf = (q: Quote) => q.period ?? day(q.createdAt).slice(0, 7);
 
 // past=false: 이번 달(과 미리 올린 다음 달) 견적서만, past=true: 지난 달 견적서 (새 달이 시작되면 자동으로 넘어간다)
 export default async function QuotesSection({ ctx, thisMonth, past, base }: { ctx: ReportCtx; thisMonth: string; past: boolean; base: string }) {
-  const list = (await getQuotes(ctx)).filter((q) => (monthOf(q) < thisMonth) === past);
+  const list = (await getQuotes(ctx, thisMonth)).filter((q) => (monthOf(q) < thisMonth) === past);
   const label = `${thisMonth.replace("-", "년 ")}월`;
   return (
     <>

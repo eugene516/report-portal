@@ -3,9 +3,11 @@
 // - 광고주 화면: report_* 함수 (링크 토큰을 DB에서 검증, 해당 광고주 데이터만)
 // 화면은 DB만 읽는다. 네이버 API를 직접 호출하지 않는다.
 import "server-only";
-import { supabaseForClientLink, supabaseForStaff } from "./supabase/server";
+import { supabaseForStaff } from "./supabase/server";
+import { linkRpc } from "./linkRpc";
 
-export type ReportCtx = { mode: "staff"; clientId: string } | { mode: "client"; token: string };
+// sample: 샘플 사이트(로그인 없음, 병원 이름 · 로고를 가림). 토큰은 서버 비밀값 SAMPLE_TOKEN
+export type ReportCtx = { mode: "staff"; clientId: string } | { mode: "client"; token: string; sample?: true };
 
 export type ChannelState = { contracted: boolean; apiConnected: boolean };
 export type ClientSummary = {
@@ -31,7 +33,7 @@ export type NaverReport = {
   lastCollectedAt: string | null;
 };
 
-export const basePath = (ctx: ReportCtx) => (ctx.mode === "staff" ? `/admin/clients/${ctx.clientId}` : `/r/${ctx.token}`);
+export const basePath = (ctx: ReportCtx) => (ctx.mode === "staff" ? `/admin/clients/${ctx.clientId}` : ctx.sample ? "/sample" : `/r/${ctx.token}`);
 
 export async function getClientSummary(ctx: ReportCtx): Promise<ClientSummary | null> {
   if (ctx.mode === "staff") {
@@ -39,14 +41,16 @@ export async function getClientSummary(ctx: ReportCtx): Promise<ClientSummary | 
     const { data, error } = await db.rpc("staff_report_client", { p_client: ctx.clientId });
     return error ? null : (data as ClientSummary | null);
   }
-  const { data, error } = await supabaseForClientLink().rpc("report_client", { p_token: ctx.token });
-  return error ? null : (data as ClientSummary | null);
+  const { data, error } = await linkRpc(ctx, "report_client");
+  if (error || !data) return null;
+  // 샘플 사이트: 병원 이름 · 로고를 가린다 (화면 · 엑셀 제목 모두 이 값을 쓴다)
+  return ctx.sample ? { ...(data as ClientSummary), name: "OO안과", logo: null } : (data as ClientSummary);
 }
 
 export async function getNaverReport(ctx: ReportCtx, from: string, to: string): Promise<NaverReport | null> {
   const { data, error } = ctx.mode === "staff"
     ? await (await supabaseForStaff()).rpc("staff_report_naver", { p_client: ctx.clientId, p_from: from, p_to: to })
-    : await supabaseForClientLink().rpc("report_naver", { p_token: ctx.token, p_from: from, p_to: to });
+    : await linkRpc(ctx, "report_naver", { p_from: from, p_to: to });
   return error ? null : (data as NaverReport | null);
 }
 
@@ -93,6 +97,6 @@ export function recentMonths(n = 12): string[] {
 export async function getNaverTopKeywords(ctx: ReportCtx, w: KeywordWindow): Promise<TopKeyword[]> {
   const { data } = ctx.mode === "staff"
     ? await (await supabaseForStaff()).rpc("staff_report_naver_keywords", { p_client: ctx.clientId, p_from: w.from, p_to: w.to })
-    : await supabaseForClientLink().rpc("report_naver_keywords", { p_token: ctx.token, p_from: w.from, p_to: w.to });
+    : await linkRpc(ctx, "report_naver_keywords", { p_from: w.from, p_to: w.to });
   return ((data as { keywords?: TopKeyword[] } | null)?.keywords ?? []);
 }

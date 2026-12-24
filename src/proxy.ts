@@ -2,10 +2,19 @@
 // - 직원 화면(/admin, /auth): 로그인 세션 쿠키를 갱신한다.
 // - 광고주 링크(/r/...): 토큰이 다른 사이트로 새지 않도록 Referrer 를 막고, 검색엔진 수집을 막는다.
 //   파일 검수 로그인(광고주 계정)을 한 경우에는 세션 쿠키도 갱신한다.
+// - 샘플 레포트(/sample, 로그인 없음): 검색엔진 수집 · Referrer 를 막고, 세션은 확인하지 않는다.
 import { createServerClient } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
 
 export async function proxy(request: NextRequest) {
+  const path = request.nextUrl.pathname;
+  if (path.startsWith("/sample")) {
+    const r = NextResponse.next({ request });
+    r.headers.set("Referrer-Policy", "no-referrer");
+    r.headers.set("X-Robots-Tag", "noindex, nofollow");
+    r.headers.set("Cache-Control", "private, no-store");
+    return r;
+  }
   const res = NextResponse.next({ request });
 
   const isLink = request.nextUrl.pathname.startsWith("/r/");
@@ -31,5 +40,5 @@ export async function proxy(request: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/admin/:path*", "/auth/:path*", "/login", "/r/:path*"],
+  matcher: ["/admin/:path*", "/auth/:path*", "/login", "/r/:path*", "/sample/:path*"],
 };

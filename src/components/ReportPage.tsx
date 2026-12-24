@@ -10,13 +10,15 @@ import ContractsSection from "./ContractsSection";
 import SectionTools, { type SectionKind } from "./SectionTools";
 import AdContractButton from "./AdContractButton";
 import AdCreatives, { type Creative } from "./AdCreatives";
-import { supabaseForClientLink, supabaseForStaff } from "@/lib/supabase/server";
+import { supabaseForStaff } from "@/lib/supabase/server";
+import { linkRpc } from "@/lib/linkRpc";
 import { getLinkStatus } from "@/lib/links";
 import { getInHouseIds, getMonthOverview, monthInfo } from "@/lib/month";
 import { Donut } from "./charts";
 import SheetTabs, { type Sheet } from "./SheetTabs";
 import ReviewSection from "./review/ReviewSection";
 import QuotesSection from "./QuotesSection";
+import SampleReview from "./review/SampleReview";
 import { CLIENT_REVIEW_FROM, getReviewSummary, REVIEW_KINDS } from "@/lib/review";
 
 // 받침 있으면 "은", 없으면 "는" (예: 당근마켓 바이럴은, 홈페이지 칼럼은, SNS 카드뉴스는)
@@ -98,7 +100,9 @@ export default async function ReportPage({
     );
   } else if (section[0] === "review" && section.length <= 2) {
     title = section[1] ? "파일 검수 · 상세" : "파일 검수";
-    body = <ReviewSection clientId={client.id} clientName={client.name} base={base} itemId={section[1] ?? null} period={searchParams.period} kind={searchParams.kind} staffView={staffView} thisMonth={currentPeriod()} linkToken={ctx.mode === "client" ? ctx.token : null} />;
+    // 샘플 사이트: 로그인 없이 유형별 원고 4건만 (상세 화면 없음)
+    if (ctx.mode === "client" && ctx.sample) { if (section[1]) notFound(); body = <SampleReview base={base} kind={searchParams.kind} />; }
+    else body = <ReviewSection clientId={client.id} clientName={client.name} base={base} itemId={section[1] ?? null} period={searchParams.period} kind={searchParams.kind} staffView={staffView} thisMonth={currentPeriod()} linkToken={ctx.mode === "client" ? ctx.token : null} />;
   } else if (key === "full") {
     title = "레포트 상세보기";
     body = <FullReport ctx={ctx} client={client} content={content} base={base} services={services} staffView={staffView} searchParams={searchParams} />;
@@ -150,7 +154,7 @@ export default async function ReportPage({
   return (
     <ReportShell client={client} base={base} section={section} title={title}
       eyebrow={`${client.name} · ${section[0] === "ads" ? "온라인 광고" : key === "history" || key === "contracts" || section[0] === "quotes" ? "월별 관리" : `${monthLabel} 마케팅 리포트`}`}
-      staffTools={staffView} preview={preview ? basePath(ctx) : null} link={link} reviewPending={review?.pending ?? 0} inHouse={inHouse} services={services} period={content.period} thisMonth={currentPeriod()}>
+      staffTools={staffView} preview={preview ? basePath(ctx) : null} link={link} reviewPending={review?.pending ?? 0} inHouse={inHouse} sample={ctx.mode === "client" && !!ctx.sample} services={services} period={content.period} thisMonth={currentPeriod()}>
       {body}
     </ReportShell>
   );
@@ -161,7 +165,7 @@ async function getCreatives(ctx: ReportCtx, channel: string): Promise<Creative[]
   const rows = ctx.mode === "staff"
     ? ((await (await supabaseForStaff()).from("ad_creatives").select("id, title, storage_path").eq("client_id", ctx.clientId).eq("channel", channel).eq("active", true).order("sort").order("created_at", { ascending: false })).data ?? [])
         .map((r) => ({ id: r.id, title: r.title, path: r.storage_path }))
-    : (((await supabaseForClientLink().rpc("report_ad_creatives", { p_token: ctx.token, p_channel: channel })).data ?? []) as { id: string; title: string | null; path: string }[]);
+    : (((await linkRpc(ctx, "report_ad_creatives", { p_channel: channel })).data ?? []) as { id: string; title: string | null; path: string }[]);
   const urls = await captureUrls(ctx, rows.map((r) => r.path));
   return rows.map((r) => ({ ...r, url: urls.get(r.path) ?? null }));
 }

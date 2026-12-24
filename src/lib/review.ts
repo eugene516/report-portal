@@ -29,9 +29,10 @@ export type ReviewFile = { id: string; item_id: string; version: number; file_na
 export type ReviewEvent = { id: number; item_id: string; version: number; action: string; comment: string | null; actor_name: string | null; actor_kind: string; created_at: string; file_id: string | null; reply_to: number | null };
 
 export async function getReviewSummary(ctx: ReportCtx, period: string): Promise<ReviewSummary | null> {
+  if (ctx.mode === "client" && ctx.sample) return (await import("./sample")).getSampleReviewSummary();   // 샘플 원고(유형별 4건) 기준
   const { data } = ctx.mode === "staff"
     ? await (await supabaseForStaff()).rpc("staff_review_summary", { p_client: ctx.clientId, p_period: period })
-    : await supabaseForClientLink().rpc("report_review_summary", { p_token: ctx.token, p_period: period });
+    : await supabaseForClientLink().rpc("report_review_summary", { p_token: ctx.token, p_period: period });   // 샘플은 위에서 따로 센다
   return (data as ReviewSummary | null) ?? null;
 }
 

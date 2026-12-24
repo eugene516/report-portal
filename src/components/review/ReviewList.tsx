@@ -13,9 +13,10 @@ import { editableOf, isDocx, isImage, isPdf, isSheet, type ThumbFile } from "./R
 import { removeReviewItem, ReviewEditDialog } from "./ReviewStaff";
 import DocxEditable from "./DocxEditor";
 import SheetEditable from "./SheetEditor";
-import ReviewReplies from "./ReviewReply";
+import ReviewReplies, { ReviewDemo } from "./ReviewReply";
 
-type Row = ReviewItem & { files: ReviewFile[]; events: ReviewEvent[] };
+// demo: 샘플 사이트 원고 — 보기만 하고 검수 · 수정 · 코멘트 버튼은 그리지 않는다
+type Row = ReviewItem & { files: ReviewFile[]; events: ReviewEvent[]; demo?: boolean };
 const KIND: Record<string, string> = { keyword: "주제 · 키워드", blog: "블로그", column: "홈페이지 칼럼", cardnews: "SNS 카드뉴스", etc: "기타" };
 const STATUS: Record<string, [string, string]> = { draft: ["작성 중", ""], pending: ["검수 대기", "warn"], approved: ["검수 완료", "good"], changes: ["재검수 요청", "bad"] };
 const kst = (iso: string | null) => (iso ? new Date(Date.parse(iso) + 9 * 3600_000).toISOString().slice(0, 16).replace("T", " ") : "-");
@@ -24,12 +25,12 @@ const dl = (f: ReviewFile) => (f.url ? `${f.url}${f.url.includes("?") ? "&" : "?
 const Status = ({ s }: { s: string }) => <span className={`badge ${STATUS[s]?.[1] ?? ""}`}>{STATUS[s]?.[0] ?? s}</span>;
 
 // 누가 무엇을 할 수 있나
-const canApprove = (r: Row, staff: boolean) => (staff ? r.status !== "approved" && r.files.length > 0 : r.status === "pending");
-const canChanges = (r: Row, staff: boolean) => (staff ? ["draft", "pending", "approved"].includes(r.status) : r.status === "pending");
+const canApprove = (r: Row, staff: boolean) => !r.demo && (staff ? r.status !== "approved" && r.files.length > 0 : r.status === "pending");
+const canChanges = (r: Row, staff: boolean) => !r.demo && (staff ? ["draft", "pending", "approved"].includes(r.status) : r.status === "pending");
 // 카드뉴스 이미지별 코멘트: 광고주는 검수 대기 · 재검수 요청 중(같은 버전)에 계속 남길 수 있다
-const canFileComment = (r: Row, staff: boolean) => (staff ? r.files.length > 0 : r.status === "pending" || r.status === "changes");
+const canFileComment = (r: Row, staff: boolean) => !r.demo && (staff ? r.files.length > 0 : r.status === "pending" || r.status === "changes");
 // 화면에서 원고 수정 (블로그 · 칼럼 Word): 직원은 검수 완료 뒤에도, 광고주는 검수 대기 중만 — 저장할 때 서버가 다시 확인
-const canEdit = (r: Row, staff: boolean) => ["blog", "column", "keyword"].includes(r.kind) && (staff || r.status === "pending");   // 직원: 검수 완료 뒤에도, 광고주: 검수 대기 중만
+const canEdit = (r: Row, staff: boolean) => !r.demo && ["blog", "column", "keyword"].includes(r.kind) && (staff || r.status === "pending");   // 직원: 검수 완료 뒤에도, 광고주: 검수 대기 중만
 const isBoard = (r: Row) => r.kind === "cardnews" && r.files.length > 0 && r.files.every((f) => isImage(thumb(f)));
 const who = (e: ReviewEvent) => e.actor_name ?? (e.actor_kind === "client" ? "광고주" : "담당자");
 
@@ -68,7 +69,7 @@ export default function ReviewList({ rows, staff, base }: { rows: Row[]; staff: 
   }
 
   return (
-    <>
+    <ReviewDemo.Provider value={rows.some((r) => r.demo)}>
       <div className="card tbl-wrap mt"><table className="rtable review-table">
         <thead><tr><th>원고 제목</th><th>구분</th><th>검수 상태</th><th>요청일</th><th className="r">검수</th></tr></thead>
         <tbody>{rows.map((r) => {
@@ -92,7 +93,7 @@ export default function ReviewList({ rows, staff, base }: { rows: Row[]; staff: 
                 {canApprove(r, staff) && <button className="btn sm decide-ok" disabled={busy} onClick={() => approve(r)}>✓ 검수 완료</button>}
                 {canChanges(r, staff) && <button className="btn sm" disabled={busy} onClick={() => setOpen({ id: r.id, write: true })}>재검수 요청</button>}
                 {!canApprove(r, staff) && !canChanges(r, staff) && <button className="btn sm" onClick={() => setOpen({ id: r.id, write: false })}>원문 보기</button>}
-                <Link className="btn sm ghost" href={`${base}/review/${r.id}`} title="버전 · 기록 · 파일 관리 · 수정">상세</Link>
+                {!r.demo && <Link className="btn sm ghost" href={`${base}/review/${r.id}`} title="버전 · 기록 · 파일 관리 · 수정">상세</Link>}
                 {staff && <button className="btn sm ghost" disabled={busy} onClick={() => setEdit(r)}>수정</button>}
                 {staff && <button className="btn sm ghost" disabled={busy} onClick={async () => { if (await removeReviewItem(r.id, r.title, r.status)) router.refresh(); }}>삭제</button>}
               </div>
@@ -109,7 +110,7 @@ export default function ReviewList({ rows, staff, base }: { rows: Row[]; staff: 
       {edit && <ReviewEditDialog item={edit} onClose={() => setEdit(null)} />}
       {cur && <Viewer key={cur.id} r={cur} staff={staff} write={open!.write} busy={busy} onClose={() => setOpen(null)} onApprove={() => approve(cur)} onChanges={(c) => changes(cur, c)}
         nav={{ prev: rows[rows.indexOf(cur) - 1]?.id, next: rows[rows.indexOf(cur) + 1]?.id, go: (id) => setOpen({ id, write: false }), pos: `${rows.indexOf(cur) + 1} / ${rows.length}` }} />}
-    </>
+    </ReviewDemo.Provider>
   );
 }
 

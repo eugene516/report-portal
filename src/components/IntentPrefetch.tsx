@@ -12,7 +12,7 @@ import type { PrefetchKind } from "next/dist/client/components/router-reducer/ro
 
 const FULL = "full" as PrefetchKind;   // 데이터까지 미리 받기 (PrefetchKind.FULL)
 
-const SKIP = /\/export(\/|$|\?)|\/auth\/|^\/admin\/capture/;
+const SKIP = /\/export(\/|$|\?)|\/auth\/|^\/admin\/capture|^\/sample\/(capture|file|quote)(\/|$|\?)/;
 
 export default function IntentPrefetch() {
   const router = useRouter();
@@ -23,7 +23,7 @@ export default function IntentPrefetch() {
       if (!a || a.target === "_blank" || a.hasAttribute("download")) return;
       const url = new URL(a.href, location.href);
       if (url.origin !== location.origin) return;
-      if (!/^\/(admin|r)(\/|$)/.test(url.pathname) || SKIP.test(url.pathname)) return;
+      if (!/^\/(admin|r|sample)(\/|$)/.test(url.pathname) || SKIP.test(url.pathname)) return;
       if (url.pathname === location.pathname && url.search === location.search) return;   // 지금 화면 (# 이동 포함)
       const href = url.pathname + url.search;
       const now = Date.now();
